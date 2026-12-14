@@ -19,4 +19,13 @@ The included `render.yaml` configures one Render web service. It builds the Reac
 2. In Render, choose **New → Blueprint** and connect that repository.
 3. Review the `recall-app` service and choose **Apply**. Render uses the commands in `render.yaml`; when deployment succeeds, open the service's `onrender.com` URL.
 
-The quiz and resume Q&A run locally without an external AI service. Quiz checks compare key terms, and open questions retrieve relevant resume lines rather than generating free-form knowledge. The cited lines let you verify what the app found.
+## Human sounding AI coaching (optional)
+
+Without an API key, the app stays in local mode: it matches resume terms and shows the relevant lines. To enable natural conversation and flexible answer evaluation, set an OpenAI API key on the **server** before starting the app:
+
+```powershell
+$env:OPENAI_API_KEY = "your-api-key"
+npm run dev
+```
+
+For Render, add `OPENAI_API_KEY` in the service's **Environment** settings and redeploy. The app uses `gpt-6-luna` by default; set `OPENAI_MODEL` on the server if you want to choose another model. The key stays on the server and must never be added to frontend code or committed to GitHub. With AI enabled, relevant resume details and answers are sent to the OpenAI API for coaching. API usage may be billed separately.

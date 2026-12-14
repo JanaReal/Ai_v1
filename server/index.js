@@ -88,8 +88,8 @@ function factPriority(fact) {
 }
 
 function keyConcepts(text) {
-  const words = terms(text).filter((word) => !/^(?:experience|responsible|responsibilities|including|various|multiple|using|worked|work|team|teams|project|projects|support|supported|helped|assist|assisted)$/.test(word));
-  return words.slice(0, 9);
+  const generic = /^(?:experience|responsible|responsibilities|including|various|multiple|using|worked|work|team|teams|project|projects|support|supported|helped|assist|assisted|develop|design|implement|lead|managed|delivered|created|built|application|platform|solution|system|tool|tools|company|business|successfully|effectively|various|several|multiple|new|different|key|main)$/;
+  return [...new Set(terms(text).filter((word) => !generic.test(word)))].slice(0, 12);
 }
 
 function questionFor(fact, index) {
@@ -128,6 +128,103 @@ function buildQuestions(facts) {
     section: fact.section,
     concepts: keyConcepts(fact.text),
   }));
+}
+
+function followUpFor(topic, answer) {
+  const spokenAnswer = String(answer).replace(/\s+/g, ' ').trim();
+  const quote = spokenAnswer.length > 105 ? `${spokenAnswer.slice(0, 102).trimEnd()}…` : spokenAnswer;
+  const context = topic.section === 'Projects' ? 'this project' : topic.section === 'Experience' ? 'this role' : 'this experience';
+  let prompt = `Staying with ${context}, what was the biggest challenge you faced, and how did you handle it?`;
+  if (/\b(?:\d+\s?%|\$\s?\d|increased|reduced|improved|grew|saved)\b/i.test(topic.source)) prompt = `For this result, what was the most important thing you personally did to make it happen?`;
+  else if (/\b(?:python|javascript|typescript|react|node(?:\.js)?|sql|aws|azure|figma|java|c\+\+|machine learning|excel)\b/i.test(topic.source)) prompt = `For this same work, what was one technical decision you made, and why?`;
+  else if (/\b(?:collaborat|stakeholder|cross-functional|partnered|coordinat|team)\b/i.test(topic.source)) prompt = `For this same work, how did your contribution help the people you worked with?`;
+  return `${quote ? `You mentioned “${quote}.” ` : ''}${prompt}`;
+}
+
+const synonymSets = [
+  ['build', 'create', 'develop', 'implement', 'make', 'launch', 'ship'],
+  ['improve', 'increase', 'raise', 'boost', 'optimize', 'strengthen', 'enhance'],
+  ['reduce', 'lower', 'decrease', 'cut', 'minimize', 'save'],
+  ['lead', 'manage', 'coordinate', 'own', 'drive', 'oversee'],
+  ['team', 'colleague', 'peer', 'stakeholder', 'partner', 'collaborate'],
+  ['customer', 'client', 'user', 'consumer'],
+  ['application', 'app', 'platform', 'product', 'tool', 'system'],
+  ['analyze', 'analysis', 'measure', 'track', 'evaluate', 'monitor'],
+  ['problem', 'challenge', 'issue', 'obstacle'],
+];
+
+function evaluateLocally(topic, answer) {
+  const answerTerms = new Set(terms(answer));
+  const matched = topic.concepts.filter((concept) => answerTerms.has(concept) || synonymSets.some((group) => group.includes(concept) && group.some((word) => answerTerms.has(word))));
+  const coverage = matched.length / Math.max(topic.concepts.length, 1);
+  const rating = matched.length >= 2 || (matched.length === 1 && topic.concepts.length <= 5) ? 'correct' : matched.length ? 'partial' : 'incorrect';
+  const detail = matched.length ? `I heard you mention ${matched.slice(0, 3).join(', ')}.` : 'I couldn’t match many of the key details by wording alone.';
+  const note = rating === 'correct'
+    ? `${detail} That lines up with the main details on your resume.`
+    : rating === 'partial'
+      ? `${detail} You’ve got part of it; the resume also mentions ${topic.concepts.filter((term) => !matched.includes(term)).slice(0, 3).join(', ') || 'the result shown below'}.`
+      : `${detail} Your answer may still be right in different words; here’s the resume line to compare.`;
+  return { rating, note, coverage };
+}
+
+function structuredText(response) {
+  if (response.output_text) return response.output_text;
+  return (response.output ?? []).flatMap((item) => item.content ?? []).filter((item) => item.type === 'output_text').map((item) => item.text).join('\n');
+}
+
+async function openAIResponse(instructions, input, schemaName, schema) {
+  if (!process.env.OPENAI_API_KEY) return null;
+  try {
+    const response = await fetch('https://api.openai.com/v1/responses', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: process.env.OPENAI_MODEL || 'gpt-6-luna',
+        instructions,
+        input: JSON.stringify(input),
+        text: { format: { type: 'json_schema', name: schemaName, strict: true, schema } },
+        max_output_tokens: 450,
+        store: false,
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) throw new Error(`OpenAI request failed (${response.status}).`);
+    return JSON.parse(structuredText(await response.json()));
+  } catch (error) {
+    console.error('AI reply unavailable; using resume matching:', error.message);
+    return null;
+  }
+}
+
+async function coachAnswer(session, topic, answer, turn) {
+  const local = evaluateLocally(topic, answer);
+  const ai = await openAIResponse(
+    'You are a warm, natural human sounding interview practice partner. Read the resume excerpt as the source of truth. Assess whether the answer addresses the question, allowing paraphrases and reasonable explanations instead of requiring exact keywords. Do not call a reasonable answer wrong just because it uses different words. Be kind, direct, and specific. Mention one supported detail from the resume when helpful. Never invent achievements. On turn 1, write a brief conversational assessment without asking a question in reply; put exactly one relevant follow-up question about the same project or role in followUp. On turn 2, give a final assessment and one helpful fact or correction, and set followUp to an empty string. Keep reply to 2 to 4 short sentences. Return rating as correct, partial, or incorrect.',
+    { topic, turn, question: turn === 1 ? topic.prompt : session.topicFollowUp || followUpFor(topic, session.topicAnswers?.[0] ?? ''), learnerAnswer: answer, previousAnswer: session.topicAnswers?.[0] ?? null },
+    'answer_feedback',
+    { type: 'object', additionalProperties: false, properties: { rating: { type: 'string', enum: ['correct', 'partial', 'incorrect'] }, reply: { type: 'string' }, followUp: { type: 'string' } }, required: ['rating', 'reply', 'followUp'] },
+  );
+  if (ai?.rating && ai?.reply) return { rating: ai.rating, note: ai.reply, followUp: ai.followUp };
+  return { ...local, followUp: turn === 1 ? followUpFor(topic, answer) : '' };
+}
+
+async function conversationalResumeReply(session, query) {
+  const sources = retrieveFacts(session.facts, query);
+  const ai = await openAIResponse(
+    'You are a friendly, conversational resume coach. Answer like a thoughtful person in a chat, not like a search engine. Use only the supplied resume facts for claims about the user. If the answer is not present, say so naturally and ask a useful clarifying question. Keep it concise. Do not repeat the whole source lines; return their source indexes as evidence. You may answer general follow-up questions using the conversation context, but never make up resume details.',
+    { question: query, resumeFacts: sources.map((fact, index) => ({ index, section: fact.section, text: fact.text })), previousMessages: session.chatHistory ?? [] },
+    'resume_chat_reply',
+    { type: 'object', additionalProperties: false, properties: { text: { type: 'string' }, sourceIndexes: { type: 'array', items: { type: 'integer' } } }, required: ['text', 'sourceIndexes'] },
+  );
+  if (ai?.text) {
+    const validSources = (ai.sourceIndexes ?? []).map((index) => sources[index]).filter(Boolean);
+    const reply = { text: ai.text, sources: validSources.map((fact) => ({ section: fact.section, text: fact.text })) };
+    session.chatHistory = [...(session.chatHistory ?? []), { role: 'user', content: query }, { role: 'assistant', content: ai.text }].slice(-8);
+    return reply;
+  }
+  const reply = replyAboutResume(session.facts, query);
+  session.chatHistory = [...(session.chatHistory ?? []), { role: 'user', content: query }, { role: 'assistant', content: reply.text }].slice(-8);
+  return reply;
 }
 
 function retrieveFacts(facts, query) {
@@ -189,44 +286,53 @@ app.post('/api/resume', upload.single('resume'), async (req, res) => {
     if (!facts.length) facts.push({ text: text.slice(0, 350), section: 'Resume' });
     const questions = buildQuestions(facts);
     const id = randomUUID();
-    const session = { questions, facts, filename, expiresAt: Date.now() + 30 * 60 * 1000 };
+    const session = { questions, facts, filename, topicAnswers: [], chatHistory: [], expiresAt: Date.now() + 30 * 60 * 1000 };
     sessions.set(id, session);
     const expiryTimer = setTimeout(() => {
       if (sessions.get(id) === session) sessions.delete(id);
     }, 30 * 60 * 1000);
     expiryTimer.unref();
-    res.json({ sessionId: id, filename, questionCount: questions.length, question: questions[0] });
+    res.json({ sessionId: id, filename, questionCount: questions.length, aiEnabled: Boolean(process.env.OPENAI_API_KEY), question: { ...questions[0], turn: 1 } });
   } catch (error) {
     console.error('Resume upload failed:', error.message);
     res.status(500).json({ error: 'I couldn’t read that resume. Please try another file.' });
   }
 });
 
-app.post('/api/answer', (req, res) => {
-  const { sessionId, questionId, answer } = req.body ?? {};
+app.post('/api/answer', async (req, res) => {
+  const { sessionId, questionId, turn: rawTurn, answer: rawAnswer } = req.body ?? {};
   const session = sessions.get(sessionId);
   if (session && session.expiresAt < Date.now()) sessions.delete(sessionId);
   const activeSession = sessions.get(sessionId);
   if (!activeSession) return res.status(404).json({ error: 'This practice session has expired. Upload your resume to start again.' });
-  const question = activeSession.questions.find((item) => item.id === Number(questionId));
-  if (!question) return res.status(404).json({ error: 'Question not found.' });
-  const answerTerms = new Set(terms(String(answer ?? '')));
-  const matched = question.concepts.filter((term) => answerTerms.has(term));
-  const coverage = matched.length / Math.max(question.concepts.length, 1);
-  const correct = matched.length >= Math.min(2, question.concepts.length) && coverage >= 0.2;
-  const next = activeSession.questions.find((item) => item.id === question.id + 1) ?? null;
+  const topic = activeSession.questions.find((item) => item.id === Number(questionId));
+  if (!topic) return res.status(404).json({ error: 'Question not found.' });
+  const turn = Number(rawTurn);
+  if (![1, 2].includes(turn)) return res.status(400).json({ error: 'The conversation turn is invalid.' });
+  const answer = String(rawAnswer ?? '').trim();
+  if (!answer) return res.status(400).json({ error: 'Write a short answer before sending.' });
+  const evaluation = await coachAnswer(activeSession, topic, answer, turn);
+  let nextQuestion;
+  if (turn === 1) {
+    activeSession.topicAnswers = [answer];
+    nextQuestion = { ...topic, turn: 2, prompt: evaluation.followUp || followUpFor(topic, answer) };
+    activeSession.topicFollowUp = nextQuestion.prompt;
+  } else {
+    activeSession.topicAnswers = [];
+    activeSession.topicFollowUp = '';
+    const nextTopic = activeSession.questions.find((item) => item.id === topic.id + 1) ?? null;
+    nextQuestion = nextTopic ? { ...nextTopic, turn: 1 } : null;
+  }
   res.json({
-    correct,
-    matchedTerms: matched.length,
-    totalTerms: question.concepts.length,
-    knowledge: question.source,
-    nextQuestion: next,
-    finished: !next,
-    note: correct ? 'Nice recall — your answer connects to the details on your resume.' : 'Not quite based on the wording in your resume. Use the reference below to refresh the details.',
+    rating: evaluation.rating,
+    knowledge: topic.source,
+    nextQuestion,
+    finished: !nextQuestion,
+    note: evaluation.note,
   });
 });
 
-app.post('/api/chat', (req, res) => {
+app.post('/api/chat', async (req, res) => {
   const { sessionId, message } = req.body ?? {};
   const session = sessions.get(sessionId);
   if (session && session.expiresAt < Date.now()) sessions.delete(sessionId);
@@ -234,7 +340,7 @@ app.post('/api/chat', (req, res) => {
   if (!activeSession) return res.status(404).json({ error: 'This practice session has expired. Upload your resume to start again.' });
   const query = String(message ?? '').trim();
   if (!query) return res.status(400).json({ error: 'Type a question about your resume first.' });
-  const reply = replyAboutResume(activeSession.facts, query);
+  const reply = await conversationalResumeReply(activeSession, query);
   res.json(reply);
 });
 

@@ -28,6 +28,7 @@ function App() {
   const inputRef = useRef(null);
   const [file, setFile] = useState(null);
   const [sessionId, setSessionId] = useState(null);
+  const [aiEnabled, setAiEnabled] = useState(false);
   const [messages, setMessages] = useState(initialMessages);
   const [question, setQuestion] = useState(null);
   const [answer, setAnswer] = useState('');
@@ -35,7 +36,7 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [count, setCount] = useState(0);
-  const progress = question ? `${question.id} of ${count}` : null;
+  const progress = question ? `Topic ${question.id} of ${count} · turn ${question.turn} of 2` : null;
 
   const addMessage = (message) => setMessages((previous) => [...previous, message]);
 
@@ -51,11 +52,12 @@ function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Upload failed. Please try again.');
       setSessionId(data.sessionId);
+      setAiEnabled(data.aiEnabled);
       setCount(data.questionCount);
       setQuestion(data.question);
       setMode('quiz');
       setMessages([
-        { role: 'assistant', text: `Got it! I’ve read ${data.filename}. I’ll compare key words with your resume, so use the reference below if you said the same thing in different words.` },
+        { role: 'assistant', text: `Got it! I’ve read ${data.filename}. We’ll take one experience at a time, and I’ll stay with each topic for a couple of turns.` },
         { role: 'assistant', text: data.question.prompt, question: true },
       ]);
     } catch (err) {
@@ -86,11 +88,11 @@ function App() {
       }
       const response = await fetch('/api/answer', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId, questionId: question.id, answer: submitted }),
+        body: JSON.stringify({ sessionId, questionId: question.id, turn: question.turn, answer: submitted }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'I couldn’t check that answer.');
-      addMessage({ role: 'assistant', kind: data.correct ? 'correct' : 'incorrect', text: data.note, knowledge: data.knowledge });
+      addMessage({ role: 'assistant', kind: data.rating, text: data.note, knowledge: data.knowledge });
       setQuestion(data.nextQuestion);
       if (data.nextQuestion) addMessage({ role: 'assistant', text: data.nextQuestion.prompt, question: true });
       else { setMode('ask'); addMessage({ role: 'assistant', kind: 'complete', text: 'That’s the last one. You can keep asking me about your resume below.' }); }
@@ -103,7 +105,7 @@ function App() {
   }
 
   function reset() {
-    setFile(null); setSessionId(null); setQuestion(null); setAnswer(''); setError(''); setCount(0); setMode('quiz'); setMessages(initialMessages);
+    setFile(null); setSessionId(null); setAiEnabled(false); setQuestion(null); setAnswer(''); setError(''); setCount(0); setMode('quiz'); setMessages(initialMessages);
   }
 
   return (
@@ -118,7 +120,7 @@ function App() {
         <div className="side-card">
       <div className="side-card-icon"><Icon name="lock" size={16} /></div>
           <div className="side-card-title">Just for you</div>
-          <p>Your resume is processed in memory and session details clear after 30 minutes.</p>
+          <p>{aiEnabled ? 'AI coaching sends relevant resume details and your answers to OpenAI. Session details clear here after 30 minutes.' : 'Your resume is processed in memory and session details clear after 30 minutes.'}</p>
         </div>
         <div className="sidebar-bottom"><span className="status-dot" /> Your personal study buddy</div>
       </aside>
@@ -132,16 +134,16 @@ function App() {
           </div>
 
           <div className="chat-card">
-            <div className="chat-header"><div className="chat-avatar"><Icon name="spark" size={19} /></div><div className="chat-header-copy"><div className="chat-name">Your practice buddy <span className="online-dot" /></div><div className="chat-subtitle">Here to help you find the right words</div></div><div className="chat-header-right"><span className="soft-badge">● &nbsp;YOUR PRIVATE SESSION</span><button className="icon-button" aria-label="Start over" title="Start over" onClick={reset}><Icon name="refresh" size={17} /></button></div></div>
+            <div className="chat-header"><div className="chat-avatar"><Icon name="spark" size={19} /></div><div className="chat-header-copy"><div className="chat-name">Your practice buddy <span className="online-dot" /></div><div className="chat-subtitle">Here to help you find the right words</div></div><div className="chat-header-right"><span className="soft-badge">● &nbsp;{aiEnabled ? 'AI COACH ON' : 'LOCAL SESSION'}</span><button className="icon-button" aria-label="Start over" title="Start over" onClick={reset}><Icon name="refresh" size={17} /></button></div></div>
             <div className="chat-scroll">
               <div className="today-divider"><span /> TODAY <span /></div>
               {messages.map((message, index) => (
                 <div key={`${index}-${message.kind || message.role}`} className={`message-row ${message.role === 'user' ? 'user-row' : ''}`}>
                   {message.role === 'assistant' && <div className="mini-avatar"><Icon name="spark" size={15} /></div>}
                   <div className="message-content">
-                    {message.kind === 'correct' || message.kind === 'incorrect' ? (
+                    {message.kind === 'correct' || message.kind === 'partial' || message.kind === 'incorrect' ? (
                       <div className={`feedback-card ${message.kind}`}>
-                        <div className="feedback-title"><span className="feedback-icon"><Icon name={message.kind === 'correct' ? 'check' : 'spark'} size={16} /></span><strong>{message.kind === 'correct' ? 'That’s right!' : 'Not quite — let’s learn it.'}</strong><span className="feedback-label">{message.kind === 'correct' ? 'NICE RECALL' : 'A FRESH LOOK'}</span></div>
+                        <div className="feedback-title"><span className="feedback-icon"><Icon name={message.kind === 'correct' ? 'check' : 'spark'} size={16} /></span><strong>{message.kind === 'correct' ? 'That’s right!' : message.kind === 'partial' ? 'You’re on the right track.' : 'Let’s look at it together.'}</strong><span className="feedback-label">{message.kind === 'correct' ? 'NICE RECALL' : message.kind === 'partial' ? 'PARTLY THERE' : 'A FRESH LOOK'}</span></div>
                         <p className="feedback-note">{message.text}</p>
                         <div className="knowledge-box"><div className="knowledge-label"><Icon name="filecheck" size={14} /> FROM YOUR RESUME</div><p>{message.knowledge}</p></div>
                       </div>
@@ -186,7 +188,7 @@ function App() {
               </div>
             )}
           </div>
-          <div className="below-note"><Icon name="lock" size={13} /> Resume facts stay in session memory and clear after 30 minutes.</div>
+          <div className="below-note"><Icon name="lock" size={13} /> {aiEnabled ? 'AI coaching sends relevant resume details and your answers to OpenAI. Your app session clears after 30 minutes.' : 'Resume facts stay in session memory and clear after 30 minutes.'}</div>
           <footer className="footer">Made for the moments before <span>“Tell me about yourself.”</span></footer>
         </section>
       </main>

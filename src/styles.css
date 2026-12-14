@@ -92,10 +92,13 @@ h1 em { color: #578265; font-style: normal; }
 .user-avatar { width: 27px; height: 27px; flex: 0 0 auto; border-radius: 50%; display: grid; place-items: center; background: #ebece8; color: #747a72; font-weight: 700; font-size: 10px; }
 .feedback-card { width: min(100%, 440px); border: 1px solid #e7ece6; border-radius: 9px; padding: 13px; background: #fcfdfb; }
 .feedback-card.incorrect { border-color: #eee9dd; background: #fdfcf9; }
+.feedback-card.partial { border-color: #e8ece1; background: #fdfdfb; }
 .feedback-title { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #466c4f; }
 .incorrect .feedback-title { color: #806a43; }
 .feedback-icon { width: 23px; height: 23px; display: grid; place-items: center; background: #edf4ed; color: #52805c; border-radius: 6px; }
 .incorrect .feedback-icon { background: #f4f0e7; color: #96794c; }
+.partial .feedback-title { color: #65764c; }
+.partial .feedback-icon { background: #f1f4e9; color: #788b56; }
 .feedback-label { margin-left: auto; font-size: 7px; letter-spacing: .7px; color: #98a397; }
 .feedback-note { margin: 9px 0 11px; color: #7b847b; font-size: 10px; line-height: 1.6; }
 .knowledge-box { background: #f6f7f4; border-radius: 6px; padding: 9px 11px 10px; }
