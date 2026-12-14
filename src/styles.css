@@ -81,6 +81,8 @@ h1 em { color: #578265; font-style: normal; }
 .bubble.welcome-bubble { border-radius: 2px 9px 9px 9px; background: #eff4ef; color: #3c5743; }
 .bubble.question-bubble { color: #394b3d; font-weight: 600; background: #f0f4ef; }
 .bubble.complete-bubble { background: #edf5ee; color: #386248; }
+.ask-quick { border: 0; border-top: 1px solid #dce7dc; background: transparent; margin: 9px 0 0; padding: 8px 0 0; color: #4e7957; display: flex; align-items: center; gap: 6px; font-size: 9px; font-weight: 600; }
+.ask-quick:hover { color: #315d43; }
 .bubble-kicker { color: #77917a; font-size: 8px; letter-spacing: 1px; font-weight: 700; margin-bottom: 5px; }
 .bubble-kicker span { padding-right: 4px; }
 .message-time { font-size: 8px; color: #adb2ac; letter-spacing: .7px; margin: 6px 0 0 2px; }
@@ -99,6 +101,9 @@ h1 em { color: #578265; font-style: normal; }
 .knowledge-box { background: #f6f7f4; border-radius: 6px; padding: 9px 11px 10px; }
 .knowledge-label { display: flex; align-items: center; gap: 5px; color: #738477; font-size: 8px; letter-spacing: .6px; font-weight: 700; }
 .knowledge-box p { margin: 6px 0 0; color: #566056; font-size: 10px; line-height: 1.65; }
+.resume-answer-card { display: flex; flex-direction: column; gap: 7px; }
+.answer-summary { background: #eff4ef; color: #456149; }
+.answer-source { max-width: 100%; }
 .typing-row { display: flex; align-items: center; gap: 4px; margin: 8px 0 0 35px; }
 .typing-row .mini-avatar { margin-right: 5px; }
 .typing-row > span { width: 5px; height: 5px; background: #a4b4a4; border-radius: 50%; animation: typing 1s infinite ease-in-out; }
@@ -107,6 +112,11 @@ h1 em { color: #578265; font-style: normal; }
 @keyframes typing { 0%,60%,100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-4px); opacity: 1; } }
 
 .composer-area { border-top: 1px solid #f0f0ed; padding: 15px 20px 14px; }
+.composer-modes { display: flex; align-items: center; gap: 5px; margin-bottom: 8px; }
+.composer-modes button { border: 1px solid transparent; background: transparent; border-radius: 5px; padding: 5px 8px; color: #969e96; font-size: 9px; }
+.composer-modes button.active { background: #eef4ed; color: #477450; font-weight: 600; }
+.composer-modes button:disabled { cursor: not-allowed; opacity: .45; }
+.quiz-finished { margin-left: auto; color: #8a9a8b; font-size: 9px; }
 .upload-area { min-height: 124px; }
 .upload-prompt { min-height: 59px; display: flex; align-items: center; gap: 12px; }
 .upload-icon { width: 39px; height: 39px; border-radius: 9px; border: 1px solid #e9eee7; background: #f7f9f6; color: #588162; display: grid; place-items: center; }
@@ -165,6 +175,7 @@ h1 em { color: #578265; font-style: normal; }
   .soft-badge { display: none; }
   .chat-scroll { min-height: 335px; max-height: 55vh; padding: 17px 13px; }
   .composer-area { padding: 13px; }
+  .ask-quick { font-size: 8px; }
   .message-content { max-width: 85%; }
   .below-note { font-size: 8px; }
   .footer { line-height: 1.6; }

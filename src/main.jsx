@@ -31,10 +31,10 @@ function App() {
   const [messages, setMessages] = useState(initialMessages);
   const [question, setQuestion] = useState(null);
   const [answer, setAnswer] = useState('');
+  const [mode, setMode] = useState('quiz');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [count, setCount] = useState(0);
-  const done = sessionId && !question && count > 0;
   const progress = question ? `${question.id} of ${count}` : null;
 
   const addMessage = (message) => setMessages((previous) => [...previous, message]);
@@ -53,6 +53,7 @@ function App() {
       setSessionId(data.sessionId);
       setCount(data.questionCount);
       setQuestion(data.question);
+      setMode('quiz');
       setMessages([
         { role: 'assistant', text: `Got it! I’ve read ${data.filename}. I’ll compare key words with your resume, so use the reference below if you said the same thing in different words.` },
         { role: 'assistant', text: data.question.prompt, question: true },
@@ -67,12 +68,22 @@ function App() {
 
   async function submitAnswer(event) {
     event.preventDefault();
-    if (!answer.trim() || !question || loading) return;
+    if (!answer.trim() || (mode === 'quiz' && !question) || loading) return;
     const submitted = answer.trim();
     setAnswer('');
     setLoading(true);
     addMessage({ role: 'user', text: submitted });
     try {
+      if (mode === 'ask') {
+        const response = await fetch('/api/chat', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, message: submitted }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'I couldn’t find an answer. Please try again.');
+        addMessage({ role: 'assistant', kind: 'resume-answer', text: data.text, sources: data.sources });
+        return;
+      }
       const response = await fetch('/api/answer', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId, questionId: question.id, answer: submitted }),
@@ -82,7 +93,7 @@ function App() {
       addMessage({ role: 'assistant', kind: data.correct ? 'correct' : 'incorrect', text: data.note, knowledge: data.knowledge });
       setQuestion(data.nextQuestion);
       if (data.nextQuestion) addMessage({ role: 'assistant', text: data.nextQuestion.prompt, question: true });
-      else addMessage({ role: 'assistant', kind: 'complete', text: 'That’s the last one. Nice work showing up for yourself!' });
+      else { setMode('ask'); addMessage({ role: 'assistant', kind: 'complete', text: 'That’s the last one. You can keep asking me about your resume below.' }); }
     } catch (err) {
       setError(err.message);
       setAnswer(submitted);
@@ -92,7 +103,7 @@ function App() {
   }
 
   function reset() {
-    setFile(null); setSessionId(null); setQuestion(null); setAnswer(''); setError(''); setCount(0); setMessages(initialMessages);
+    setFile(null); setSessionId(null); setQuestion(null); setAnswer(''); setError(''); setCount(0); setMode('quiz'); setMessages(initialMessages);
   }
 
   return (
@@ -107,7 +118,7 @@ function App() {
         <div className="side-card">
       <div className="side-card-icon"><Icon name="lock" size={16} /></div>
           <div className="side-card-title">Just for you</div>
-          <p>Your resume is processed in memory. Session details clear when you finish or after 30 minutes.</p>
+          <p>Your resume is processed in memory and session details clear after 30 minutes.</p>
         </div>
         <div className="sidebar-bottom"><span className="status-dot" /> Your personal study buddy</div>
       </aside>
@@ -134,9 +145,15 @@ function App() {
                         <p className="feedback-note">{message.text}</p>
                         <div className="knowledge-box"><div className="knowledge-label"><Icon name="filecheck" size={14} /> FROM YOUR RESUME</div><p>{message.knowledge}</p></div>
                       </div>
+                    ) : message.kind === 'resume-answer' ? (
+                      <div className="resume-answer-card">
+                        <div className="bubble answer-summary">{message.text}</div>
+                        {message.sources?.map((source, sourceIndex) => <div className="knowledge-box answer-source" key={sourceIndex}><div className="knowledge-label"><Icon name="filecheck" size={14} /> {source.section.toUpperCase()}</div><p>{source.text}</p></div>)}
+                      </div>
                     ) : (
                       <div className={`bubble ${message.kind === 'welcome' ? 'welcome-bubble' : ''} ${message.question ? 'question-bubble' : ''} ${message.kind === 'complete' ? 'complete-bubble' : ''}`}>
                         {message.kind === 'welcome' && <div className="bubble-kicker"><span>✳</span> A FRESH START</div>}{message.text}
+                        {message.question && <button className="ask-quick" onClick={() => { setMode('ask'); setAnswer(''); }}>Ask something about your resume <Icon name="arrow" size={13} /></button>}
                       </div>
                     )}
                     {message.role === 'assistant' && <div className="message-time">{message.question ? 'YOUR TURN' : 'YOUR STUDY BUDDY'}</div>}
@@ -152,19 +169,24 @@ function App() {
                 <input ref={inputRef} type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden onChange={(e) => { uploadResume(e.target.files?.[0]); e.target.value = ''; }} />
                 <div className="upload-prompt" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); uploadResume(e.dataTransfer.files?.[0]); }}><div className="upload-icon"><Icon name="upload" size={21} /></div><div><strong>Drop your resume in, or <button type="button" onClick={() => inputRef.current?.click()}>browse files</button></strong><span>PDF, DOCX, or TXT · up to 8 MB</span></div></div>
                 {error && <div className="error-message">{error}</div>}
-                <div className="privacy-note"><Icon name="lock" size={13} /> Processed in memory; session details clear when you finish or after 30 minutes.</div>
+                <div className="privacy-note"><Icon name="lock" size={13} /> Processed in memory; session details clear after 30 minutes.</div>
               </div>
-            ) : question ? (
-              <form className="composer-area answer-form" onSubmit={submitAnswer}>
-                <label className="sr-only" htmlFor="answer">Your answer</label><textarea id="answer" value={answer} onChange={(e) => setAnswer(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitAnswer(e); } }} placeholder="Type your answer here…" rows={2} disabled={loading} />
-                <div className="composer-bottom"><span>↵ &nbsp;to send <span className="composer-hint-sep">·</span> shift + ↵ for a new line</span><button className="send-button" type="submit" disabled={!answer.trim() || loading}>Send answer <Icon name="send" size={15} /></button></div>
-                {error && <div className="error-message">{error}</div>}
-              </form>
             ) : (
-              <div className="composer-area done-area"><span className="done-icon"><Icon name="check" size={16} /></span><div><strong>Session complete</strong><span>You took a few minutes to invest in yourself.</span></div><button className="again-button" onClick={reset}>Start again <Icon name="arrow" size={15} /></button></div>
+              <div className="composer-area">
+                <div className="composer-modes">
+                  <button className={mode === 'quiz' ? 'active' : ''} disabled={!question} onClick={() => { setMode('quiz'); setAnswer(''); }}>Answer quiz</button>
+                  <button className={mode === 'ask' ? 'active' : ''} onClick={() => { setMode('ask'); setAnswer(''); }}>Ask about resume</button>
+                  {!question && <span className="quiz-finished">Quiz complete</span>}
+                </div>
+                <form className="answer-form" onSubmit={submitAnswer}>
+                  <label className="sr-only" htmlFor="answer">{mode === 'ask' ? 'Ask about your resume' : 'Your answer'}</label><textarea id="answer" value={answer} onChange={(e) => setAnswer(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitAnswer(e); } }} placeholder={mode === 'ask' ? 'Ask about a role, project, skill, or result…' : 'Type your answer here…'} rows={2} disabled={loading} />
+                  <div className="composer-bottom"><span>↵ &nbsp;to send <span className="composer-hint-sep">·</span> shift + ↵ for a new line</span><button className="send-button" type="submit" disabled={!answer.trim() || loading}>{mode === 'ask' ? 'Ask question' : 'Send answer'} <Icon name="send" size={15} /></button></div>
+                </form>
+                {error && <div className="error-message">{error}</div>}
+              </div>
             )}
           </div>
-          <div className="below-note"><Icon name="lock" size={13} /> Resume facts stay in session memory and clear at completion or after 30 minutes.</div>
+          <div className="below-note"><Icon name="lock" size={13} /> Resume facts stay in session memory and clear after 30 minutes.</div>
           <footer className="footer">Made for the moments before <span>“Tell me about yourself.”</span></footer>
         </section>
       </main>
