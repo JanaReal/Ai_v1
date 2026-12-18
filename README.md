@@ -1,6 +1,6 @@
 # Recall
 
-A small React chat app with an Express API. Upload a PDF, DOCX, or TXT resume to get a short, resume-based recall quiz, or switch to **Ask about resume** to search it in plain language. Answers show the matching resume lines so you can check the source.
+A small React chat app with an Express API. Upload a PDF, DOCX, or TXT resume to take a conversational, resume-based practice quiz. Each topic has two turns and answer feedback grounded in the relevant resume line.
 
 ## Run locally
 

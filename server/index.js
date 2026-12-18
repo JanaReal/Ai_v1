@@ -130,6 +130,18 @@ function buildQuestions(facts) {
   }));
 }
 
+async function generateTopicPrompts(topics) {
+  const generated = await openAIResponse(
+    'You are conducting a friendly, realistic job interview. Write one spoken, open-ended interview question for each resume topic. Anchor it in the supplied fact, but do not quote the resume or say “your resume says”. Ask about the candidate’s own contribution, decisions, or impact. Keep each question short and natural; vary the wording. Do not make assumptions or invent details. Return one question for every topic ID.',
+    { topics: topics.map(({ id, section, source }) => ({ id, section, resumeFact: source })) },
+    'resume_topic_questions',
+    { type: 'object', additionalProperties: false, properties: { questions: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { id: { type: 'integer' }, prompt: { type: 'string' } }, required: ['id', 'prompt'] } } }, required: ['questions'] },
+  );
+  if (!generated?.questions) return topics;
+  const promptById = new Map(generated.questions.map((item) => [item.id, item.prompt]));
+  return topics.map((topic) => ({ ...topic, prompt: promptById.get(topic.id) || topic.prompt }));
+}
+
 function followUpFor(topic, answer) {
   const spokenAnswer = String(answer).replace(/\s+/g, ' ').trim();
   const quote = spokenAnswer.length > 105 ? `${spokenAnswer.slice(0, 102).trimEnd()}…` : spokenAnswer;
@@ -183,86 +195,32 @@ async function openAIResponse(instructions, input, schemaName, schema) {
         instructions,
         input: JSON.stringify(input),
         text: { format: { type: 'json_schema', name: schemaName, strict: true, schema } },
-        max_output_tokens: 450,
+        max_output_tokens: 900,
         store: false,
       }),
       signal: AbortSignal.timeout(20000),
     });
     if (!response.ok) throw new Error(`OpenAI request failed (${response.status}).`);
-    return JSON.parse(structuredText(await response.json()));
+    const result = await response.json();
+    const output = structuredText(result).trim();
+    if (!output || result.status === 'incomplete') throw new Error(`OpenAI returned an incomplete response (${result.status ?? 'empty'}).`);
+    return JSON.parse(output);
   } catch (error) {
     console.error('AI reply unavailable; using resume matching:', error.message);
     return null;
   }
 }
 
-async function coachAnswer(session, topic, answer, turn) {
+async function coachAnswer(session, topic, answer, turn, currentPrompt) {
   const local = evaluateLocally(topic, answer);
   const ai = await openAIResponse(
-    'You are a warm, natural human sounding interview practice partner. Read the resume excerpt as the source of truth. Assess whether the answer addresses the question, allowing paraphrases and reasonable explanations instead of requiring exact keywords. Do not call a reasonable answer wrong just because it uses different words. Be kind, direct, and specific. Mention one supported detail from the resume when helpful. Never invent achievements. On turn 1, write a brief conversational assessment without asking a question in reply; put exactly one relevant follow-up question about the same project or role in followUp. On turn 2, give a final assessment and one helpful fact or correction, and set followUp to an empty string. Keep reply to 2 to 4 short sentences. Return rating as correct, partial, or incorrect.',
-    { topic, turn, question: turn === 1 ? topic.prompt : session.topicFollowUp || followUpFor(topic, session.topicAnswers?.[0] ?? ''), learnerAnswer: answer, previousAnswer: session.topicAnswers?.[0] ?? null },
+    'You are a skilled, friendly interviewer in a realistic mock interview. Speak naturally, as one person talking to another. First decide whether the candidate answered or is asking for clarification. If they ask a question, answer briefly and honestly, do not grade it, and rephrase the current interview question in followUp; this does not use up a turn. For an answer, judge its meaning, not exact keyword overlap. Accept reasonable paraphrases and explanations. On turn 1, briefly acknowledge one specific point from the answer, give at most one constructive suggestion if useful, then put exactly one natural follow-up about the SAME role or project in followUp. On turn 2, give concise, balanced feedback and one relevant fact or correction from the resume; do not ask another question. Do not say “That is correct” or “Not quite” mechanically. Do not invent facts about the candidate. Keep reply to 1–3 short sentences. Use only the supplied resume excerpt for claims about the candidate. Return intent as answer or clarification, and rating as correct, partial, or incorrect.',
+    { topic, turn, question: currentPrompt || (turn === 1 ? topic.prompt : session.topicFollowUp || followUpFor(topic, session.topicAnswers?.[0] ?? '')), learnerAnswer: answer, previousAnswer: session.topicAnswers?.[0] ?? null, recentConversation: session.conversationHistory ?? [] },
     'answer_feedback',
-    { type: 'object', additionalProperties: false, properties: { rating: { type: 'string', enum: ['correct', 'partial', 'incorrect'] }, reply: { type: 'string' }, followUp: { type: 'string' } }, required: ['rating', 'reply', 'followUp'] },
+    { type: 'object', additionalProperties: false, properties: { intent: { type: 'string', enum: ['answer', 'clarification'] }, rating: { type: 'string', enum: ['correct', 'partial', 'incorrect'] }, reply: { type: 'string' }, followUp: { type: 'string' } }, required: ['intent', 'rating', 'reply', 'followUp'] },
   );
-  if (ai?.rating && ai?.reply) return { rating: ai.rating, note: ai.reply, followUp: ai.followUp };
-  return { ...local, followUp: turn === 1 ? followUpFor(topic, answer) : '' };
-}
-
-async function conversationalResumeReply(session, query) {
-  const sources = retrieveFacts(session.facts, query);
-  const ai = await openAIResponse(
-    'You are a friendly, conversational resume coach. Answer like a thoughtful person in a chat, not like a search engine. Use only the supplied resume facts for claims about the user. If the answer is not present, say so naturally and ask a useful clarifying question. Keep it concise. Do not repeat the whole source lines; return their source indexes as evidence. You may answer general follow-up questions using the conversation context, but never make up resume details.',
-    { question: query, resumeFacts: sources.map((fact, index) => ({ index, section: fact.section, text: fact.text })), previousMessages: session.chatHistory ?? [] },
-    'resume_chat_reply',
-    { type: 'object', additionalProperties: false, properties: { text: { type: 'string' }, sourceIndexes: { type: 'array', items: { type: 'integer' } } }, required: ['text', 'sourceIndexes'] },
-  );
-  if (ai?.text) {
-    const validSources = (ai.sourceIndexes ?? []).map((index) => sources[index]).filter(Boolean);
-    const reply = { text: ai.text, sources: validSources.map((fact) => ({ section: fact.section, text: fact.text })) };
-    session.chatHistory = [...(session.chatHistory ?? []), { role: 'user', content: query }, { role: 'assistant', content: ai.text }].slice(-8);
-    return reply;
-  }
-  const reply = replyAboutResume(session.facts, query);
-  session.chatHistory = [...(session.chatHistory ?? []), { role: 'user', content: query }, { role: 'assistant', content: reply.text }].slice(-8);
-  return reply;
-}
-
-function retrieveFacts(facts, query) {
-  const queryWords = terms(query);
-  const broadOverview = /\b(?:about me|about myself|tell me about yourself|summary|overview|background)\b/i.test(query);
-  const desiredSection = /\b(?:skill|skills|technology|technologies|tools|stack|programming)\b/i.test(query) ? 'Skills'
-    : /\b(?:education|degree|university|college|school|study|studied)\b/i.test(query) ? 'Education'
-      : /\b(?:project|projects)\b/i.test(query) ? 'Projects'
-        : /\b(?:job|role|work|experience|employer|company)\b/i.test(query) ? 'Experience' : null;
-  const expanded = new Set(queryWords);
-  const synonymGroups = [
-    ['skill', 'skills', 'technology', 'technologies', 'tools', 'stack'],
-    ['project', 'projects', 'built', 'developed', 'created'],
-    ['job', 'role', 'work', 'experience', 'employment'],
-    ['result', 'results', 'impact', 'achievement', 'achievements', 'outcome'],
-    ['education', 'degree', 'university', 'college', 'school', 'studied'],
-  ];
-  for (const group of synonymGroups) if (group.some((term) => expanded.has(term))) group.forEach((term) => expanded.add(term));
-  const scored = facts.map((fact) => {
-    const factWords = new Set(terms(fact.text));
-    const matched = [...expanded].filter((word) => factWords.has(word));
-    const score = matched.length + (desiredSection && fact.section === desiredSection ? 1.5 : 0) + (broadOverview ? factPriority(fact) * 0.1 : 0);
-    return { fact, score, matched };
-  }).sort((a, b) => b.score - a.score);
-  const matches = scored.filter((item) => item.score > 0).slice(0, 3);
-  if (!matches.length || broadOverview) return scored.slice(0, 3).map(({ fact }) => fact);
-  return matches.map(({ fact }) => fact);
-}
-
-function replyAboutResume(facts, query) {
-  const sources = retrieveFacts(facts, query);
-  if (!sources.length) return { text: 'I couldn’t find enough readable detail in the resume to answer that. Try asking about a role, project, skill, or result.', sources: [] };
-  const bestMatch = Math.max(...sources.map((fact) => terms(fact.text).filter((term) => terms(query).includes(term)).length));
-  const noExactMatch = bestMatch === 0 && !/\b(?:about me|about myself|tell me about yourself|summary|overview|background)\b/i.test(query);
-  return {
-    text: noExactMatch ? 'I couldn’t find an exact match for that detail. These are the closest details I found in your resume:' : 'Here’s what I found in your resume:',
-    sources: sources.map((fact) => ({ section: fact.section, text: fact.text })),
-  };
+  if (ai?.rating && ai?.reply) return { intent: ai.intent || 'answer', rating: ai.rating, note: ai.reply, followUp: ai.followUp };
+  return { intent: 'answer', ...local, followUp: turn === 1 ? followUpFor(topic, answer) : '' };
 }
 
 app.use(cors());
@@ -284,9 +242,9 @@ app.post('/api/resume', upload.single('resume'), async (req, res) => {
     if (text.length < 60) return res.status(422).json({ error: 'I couldn’t find enough readable text in that file. Try a text based PDF, DOCX, or TXT resume.' });
     const facts = extractFacts(text);
     if (!facts.length) facts.push({ text: text.slice(0, 350), section: 'Resume' });
-    const questions = buildQuestions(facts);
+    const questions = await generateTopicPrompts(buildQuestions(facts));
     const id = randomUUID();
-    const session = { questions, facts, filename, topicAnswers: [], chatHistory: [], expiresAt: Date.now() + 30 * 60 * 1000 };
+    const session = { questions, facts, filename, topicAnswers: [], topicFollowUp: '', conversationHistory: [], expiresAt: Date.now() + 30 * 60 * 1000 };
     sessions.set(id, session);
     const expiryTimer = setTimeout(() => {
       if (sessions.get(id) === session) sessions.delete(id);
@@ -299,8 +257,10 @@ app.post('/api/resume', upload.single('resume'), async (req, res) => {
   }
 });
 
-app.post('/api/answer', async (req, res) => {
-  const { sessionId, questionId, turn: rawTurn, answer: rawAnswer } = req.body ?? {};
+const asyncRoute = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
+
+app.post('/api/answer', asyncRoute(async (req, res) => {
+  const { sessionId, questionId, turn: rawTurn, answer: rawAnswer, prompt: currentPrompt } = req.body ?? {};
   const session = sessions.get(sessionId);
   if (session && session.expiresAt < Date.now()) sessions.delete(sessionId);
   const activeSession = sessions.get(sessionId);
@@ -311,9 +271,16 @@ app.post('/api/answer', async (req, res) => {
   if (![1, 2].includes(turn)) return res.status(400).json({ error: 'The conversation turn is invalid.' });
   const answer = String(rawAnswer ?? '').trim();
   if (!answer) return res.status(400).json({ error: 'Write a short answer before sending.' });
-  const evaluation = await coachAnswer(activeSession, topic, answer, turn);
+  const evaluation = await coachAnswer(activeSession, topic, answer, turn, currentPrompt);
+  activeSession.conversationHistory = [...(activeSession.conversationHistory ?? []),
+    { role: 'user', content: answer },
+    { role: 'assistant', content: evaluation.note },
+  ].slice(-12);
   let nextQuestion;
-  if (turn === 1) {
+  if (evaluation.intent === 'clarification') {
+    nextQuestion = { ...topic, turn, prompt: evaluation.followUp || currentPrompt || topic.prompt };
+    activeSession.topicFollowUp = nextQuestion.prompt;
+  } else if (turn === 1) {
     activeSession.topicAnswers = [answer];
     nextQuestion = { ...topic, turn: 2, prompt: evaluation.followUp || followUpFor(topic, answer) };
     activeSession.topicFollowUp = nextQuestion.prompt;
@@ -322,26 +289,22 @@ app.post('/api/answer', async (req, res) => {
     activeSession.topicFollowUp = '';
     const nextTopic = activeSession.questions.find((item) => item.id === topic.id + 1) ?? null;
     nextQuestion = nextTopic ? { ...nextTopic, turn: 1 } : null;
+    activeSession.currentTopicId = nextTopic?.id ?? null;
   }
   res.json({
+    kind: evaluation.intent === 'clarification' ? 'clarification' : evaluation.rating,
     rating: evaluation.rating,
     knowledge: topic.source,
     nextQuestion,
     finished: !nextQuestion,
     note: evaluation.note,
   });
-});
+}));
 
-app.post('/api/chat', async (req, res) => {
-  const { sessionId, message } = req.body ?? {};
-  const session = sessions.get(sessionId);
-  if (session && session.expiresAt < Date.now()) sessions.delete(sessionId);
-  const activeSession = sessions.get(sessionId);
-  if (!activeSession) return res.status(404).json({ error: 'This practice session has expired. Upload your resume to start again.' });
-  const query = String(message ?? '').trim();
-  if (!query) return res.status(400).json({ error: 'Type a question about your resume first.' });
-  const reply = await conversationalResumeReply(activeSession, query);
-  res.json(reply);
+app.use('/api', (error, _req, res, _next) => {
+  console.error('API request failed:', error.message);
+  if (res.headersSent) return;
+  res.status(500).json({ error: 'The chat server hit a problem. Please try again; if it repeats, restart the server and check its terminal output.' });
 });
 
 const currentFile = fileURLToPath(import.meta.url);

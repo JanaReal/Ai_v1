@@ -24,6 +24,15 @@ const initialMessages = [
   { role: 'assistant', text: 'Upload your resume and I’ll turn its details into a few quick, low pressure questions. You can answer in your own words, and I’ll help you fill in what you miss.' },
 ];
 
+async function readApiResponse(response) {
+  const body = await response.text();
+  try {
+    return body ? JSON.parse(body) : {};
+  } catch {
+    throw new Error(`The server returned an invalid response (HTTP ${response.status}). Restart the app server and try again.`);
+  }
+}
+
 function App() {
   const inputRef = useRef(null);
   const [file, setFile] = useState(null);
@@ -32,11 +41,10 @@ function App() {
   const [messages, setMessages] = useState(initialMessages);
   const [question, setQuestion] = useState(null);
   const [answer, setAnswer] = useState('');
-  const [mode, setMode] = useState('quiz');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [count, setCount] = useState(0);
-  const progress = question ? `Topic ${question.id} of ${count} · turn ${question.turn} of 2` : null;
+  const progress = question ? `Question ${question.id} of ${count} · part ${question.turn} of 2` : null;
 
   const addMessage = (message) => setMessages((previous) => [...previous, message]);
 
@@ -49,15 +57,14 @@ function App() {
     body.append('resume', selected);
     try {
       const response = await fetch('/api/resume', { method: 'POST', body });
-      const data = await response.json();
+      const data = await readApiResponse(response);
       if (!response.ok) throw new Error(data.error || 'Upload failed. Please try again.');
       setSessionId(data.sessionId);
       setAiEnabled(data.aiEnabled);
       setCount(data.questionCount);
       setQuestion(data.question);
-      setMode('quiz');
       setMessages([
-        { role: 'assistant', text: `Got it! I’ve read ${data.filename}. We’ll take one experience at a time, and I’ll stay with each topic for a couple of turns.` },
+        { role: 'assistant', kind: 'interviewer', text: `Thanks for making time to talk with me. I’d like to hear about a few things you’ve worked on. Let’s start here.` },
         { role: 'assistant', text: data.question.prompt, question: true },
       ]);
     } catch (err) {
@@ -70,32 +77,22 @@ function App() {
 
   async function submitAnswer(event) {
     event.preventDefault();
-    if (!answer.trim() || (mode === 'quiz' && !question) || loading) return;
+    if (!answer.trim() || !question || loading) return;
     const submitted = answer.trim();
     setAnswer('');
     setLoading(true);
     addMessage({ role: 'user', text: submitted });
     try {
-      if (mode === 'ask') {
-        const response = await fetch('/api/chat', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId, message: submitted }),
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'I couldn’t find an answer. Please try again.');
-        addMessage({ role: 'assistant', kind: 'resume-answer', text: data.text, sources: data.sources });
-        return;
-      }
       const response = await fetch('/api/answer', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId, questionId: question.id, turn: question.turn, answer: submitted }),
+        body: JSON.stringify({ sessionId, questionId: question.id, turn: question.turn, prompt: question.prompt, answer: submitted }),
       });
-      const data = await response.json();
+      const data = await readApiResponse(response);
       if (!response.ok) throw new Error(data.error || 'I couldn’t check that answer.');
-      addMessage({ role: 'assistant', kind: data.rating, text: data.note, knowledge: data.knowledge });
+      addMessage({ role: 'assistant', kind: data.kind || data.rating, text: data.note, knowledge: data.knowledge });
       setQuestion(data.nextQuestion);
       if (data.nextQuestion) addMessage({ role: 'assistant', text: data.nextQuestion.prompt, question: true });
-      else { setMode('ask'); addMessage({ role: 'assistant', kind: 'complete', text: 'That’s the last one. You can keep asking me about your resume below.' }); }
+      else addMessage({ role: 'assistant', kind: 'complete', text: 'That’s the last one. Nice work talking through your experience.' });
     } catch (err) {
       setError(err.message);
       setAnswer(submitted);
@@ -105,7 +102,7 @@ function App() {
   }
 
   function reset() {
-    setFile(null); setSessionId(null); setAiEnabled(false); setQuestion(null); setAnswer(''); setError(''); setCount(0); setMode('quiz'); setMessages(initialMessages);
+    setFile(null); setSessionId(null); setAiEnabled(false); setQuestion(null); setAnswer(''); setError(''); setCount(0); setMessages(initialMessages);
   }
 
   return (
@@ -115,26 +112,26 @@ function App() {
           <span className="brand-mark"><Icon name="spark" size={22} /></span><span>recall<span className="brand-period">.</span></span>
         </a>
         <div className="side-divider" />
-        <div className="side-label">YOUR SPACE</div>
-        <button className="nav-item selected" onClick={reset}><span className="nav-icon"><Icon name="spark" size={18} /></span>Practice session</button>
+        <div className="side-label">INTERVIEW PREP</div>
+        <button className="nav-item selected" onClick={reset}><span className="nav-icon"><Icon name="spark" size={18} /></span>Resume quiz</button>
         <div className="side-card">
       <div className="side-card-icon"><Icon name="lock" size={16} /></div>
           <div className="side-card-title">Just for you</div>
           <p>{aiEnabled ? 'AI coaching sends relevant resume details and your answers to OpenAI. Session details clear here after 30 minutes.' : 'Your resume is processed in memory and session details clear after 30 minutes.'}</p>
         </div>
-        <div className="sidebar-bottom"><span className="status-dot" /> Your personal study buddy</div>
+        <div className="sidebar-bottom"><span className="status-dot" /> Mock interview practice</div>
       </aside>
 
       <main className="main-panel">
         <header className="topbar"><div className="breadcrumb">Your space <span>/</span> <strong>Practice session</strong></div><div className="topbar-right"><span className="topbar-dot" /> A little practice goes a long way</div></header>
         <section className="workspace">
           <div className="page-heading">
-            <div><div className="eyebrow"><span className="eyebrow-star">✳</span> YOUR PERSONAL PRACTICE SPACE</div><h1>A little more <em>you.</em></h1><p>Get comfortable talking about the things you’ve already done.</p></div>
+            <div><div className="eyebrow"><span className="eyebrow-star">✳</span> YOUR MOCK INTERVIEW</div><h1>A little more <em>you.</em></h1><p>Practice talking through your experience, one question at a time.</p></div>
             {progress && <div className="progress-pill"><span className="progress-dot" /> Question {progress}</div>}
           </div>
 
           <div className="chat-card">
-            <div className="chat-header"><div className="chat-avatar"><Icon name="spark" size={19} /></div><div className="chat-header-copy"><div className="chat-name">Your practice buddy <span className="online-dot" /></div><div className="chat-subtitle">Here to help you find the right words</div></div><div className="chat-header-right"><span className="soft-badge">● &nbsp;{aiEnabled ? 'AI COACH ON' : 'LOCAL SESSION'}</span><button className="icon-button" aria-label="Start over" title="Start over" onClick={reset}><Icon name="refresh" size={17} /></button></div></div>
+            <div className="chat-header"><div className="chat-avatar"><Icon name="spark" size={19} /></div><div className="chat-header-copy"><div className="chat-name">Your interviewer <span className="online-dot" /></div><div className="chat-subtitle">A relaxed place to practice your answers</div></div><div className="chat-header-right"><span className="soft-badge">● &nbsp;{aiEnabled ? 'AI INTERVIEWER' : 'PRACTICE MODE'}</span><button className="icon-button" aria-label="Start over" title="Start over" onClick={reset}><Icon name="refresh" size={17} /></button></div></div>
             <div className="chat-scroll">
               <div className="today-divider"><span /> TODAY <span /></div>
               {messages.map((message, index) => (
@@ -143,22 +140,18 @@ function App() {
                   <div className="message-content">
                     {message.kind === 'correct' || message.kind === 'partial' || message.kind === 'incorrect' ? (
                       <div className={`feedback-card ${message.kind}`}>
-                        <div className="feedback-title"><span className="feedback-icon"><Icon name={message.kind === 'correct' ? 'check' : 'spark'} size={16} /></span><strong>{message.kind === 'correct' ? 'That’s right!' : message.kind === 'partial' ? 'You’re on the right track.' : 'Let’s look at it together.'}</strong><span className="feedback-label">{message.kind === 'correct' ? 'NICE RECALL' : message.kind === 'partial' ? 'PARTLY THERE' : 'A FRESH LOOK'}</span></div>
+                        <div className="feedback-title"><span className="feedback-icon"><Icon name={message.kind === 'correct' ? 'check' : 'spark'} size={16} /></span><strong>{message.kind === 'correct' ? 'Strong answer' : message.kind === 'partial' ? 'A useful start' : 'Room to build on this'}</strong><span className="feedback-label">{message.kind === 'correct' ? 'ON TRACK' : message.kind === 'partial' ? 'DEVELOPING' : 'REVIEW'}</span></div>
                         <p className="feedback-note">{message.text}</p>
                         <div className="knowledge-box"><div className="knowledge-label"><Icon name="filecheck" size={14} /> FROM YOUR RESUME</div><p>{message.knowledge}</p></div>
                       </div>
-                    ) : message.kind === 'resume-answer' ? (
-                      <div className="resume-answer-card">
-                        <div className="bubble answer-summary">{message.text}</div>
-                        {message.sources?.map((source, sourceIndex) => <div className="knowledge-box answer-source" key={sourceIndex}><div className="knowledge-label"><Icon name="filecheck" size={14} /> {source.section.toUpperCase()}</div><p>{source.text}</p></div>)}
-                      </div>
+                    ) : message.kind === 'clarification' ? (
+                      <div className="bubble welcome-bubble">{message.text}</div>
                     ) : (
                       <div className={`bubble ${message.kind === 'welcome' ? 'welcome-bubble' : ''} ${message.question ? 'question-bubble' : ''} ${message.kind === 'complete' ? 'complete-bubble' : ''}`}>
                         {message.kind === 'welcome' && <div className="bubble-kicker"><span>✳</span> A FRESH START</div>}{message.text}
-                        {message.question && <button className="ask-quick" onClick={() => { setMode('ask'); setAnswer(''); }}>Ask something about your resume <Icon name="arrow" size={13} /></button>}
                       </div>
                     )}
-                    {message.role === 'assistant' && <div className="message-time">{message.question ? 'YOUR TURN' : 'YOUR STUDY BUDDY'}</div>}
+                    {message.role === 'assistant' && <div className="message-time">{message.question ? 'YOUR TURN' : 'INTERVIEWER'}</div>}
                   </div>
                   {message.role === 'user' && <div className="user-avatar">Y</div>}
                 </div>
@@ -171,25 +164,23 @@ function App() {
                 <input ref={inputRef} type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden onChange={(e) => { uploadResume(e.target.files?.[0]); e.target.value = ''; }} />
                 <div className="upload-prompt" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); uploadResume(e.dataTransfer.files?.[0]); }}><div className="upload-icon"><Icon name="upload" size={21} /></div><div><strong>Drop your resume in, or <button type="button" onClick={() => inputRef.current?.click()}>browse files</button></strong><span>PDF, DOCX, or TXT · up to 8 MB</span></div></div>
                 {error && <div className="error-message">{error}</div>}
-                <div className="privacy-note"><Icon name="lock" size={13} /> Processed in memory; session details clear after 30 minutes.</div>
+                <div className="privacy-note"><Icon name="lock" size={13} /> Session details clear after 30 minutes. If AI coaching is enabled, resume details and answers are sent to OpenAI.</div>
               </div>
-            ) : (
+            ) : question ? (
               <div className="composer-area">
-                <div className="composer-modes">
-                  <button className={mode === 'quiz' ? 'active' : ''} disabled={!question} onClick={() => { setMode('quiz'); setAnswer(''); }}>Answer quiz</button>
-                  <button className={mode === 'ask' ? 'active' : ''} onClick={() => { setMode('ask'); setAnswer(''); }}>Ask about resume</button>
-                  {!question && <span className="quiz-finished">Quiz complete</span>}
-                </div>
+                <div className="composer-modes"><span className="active">Resume quiz</span></div>
                 <form className="answer-form" onSubmit={submitAnswer}>
-                  <label className="sr-only" htmlFor="answer">{mode === 'ask' ? 'Ask about your resume' : 'Your answer'}</label><textarea id="answer" value={answer} onChange={(e) => setAnswer(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitAnswer(e); } }} placeholder={mode === 'ask' ? 'Ask about a role, project, skill, or result…' : 'Type your answer here…'} rows={2} disabled={loading} />
-                  <div className="composer-bottom"><span>↵ &nbsp;to send <span className="composer-hint-sep">·</span> shift + ↵ for a new line</span><button className="send-button" type="submit" disabled={!answer.trim() || loading}>{mode === 'ask' ? 'Ask question' : 'Send answer'} <Icon name="send" size={15} /></button></div>
+                  <label className="sr-only" htmlFor="answer">Your answer</label><textarea id="answer" value={answer} onChange={(e) => setAnswer(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitAnswer(e); } }} placeholder="Type your answer here…" rows={2} disabled={loading} />
+                  <div className="composer-bottom"><span>↵ &nbsp;to send <span className="composer-hint-sep">·</span> shift + ↵ for a new line</span><button className="send-button" type="submit" disabled={!answer.trim() || loading}>Send answer <Icon name="send" size={15} /></button></div>
                 </form>
                 {error && <div className="error-message">{error}</div>}
               </div>
+            ) : (
+              <div className="composer-area done-area"><span className="done-icon"><Icon name="check" size={16} /></span><div><strong>Quiz complete</strong><span>You talked through your resume one topic at a time.</span></div><button className="again-button" onClick={reset}>Start again <Icon name="arrow" size={15} /></button></div>
             )}
           </div>
           <div className="below-note"><Icon name="lock" size={13} /> {aiEnabled ? 'AI coaching sends relevant resume details and your answers to OpenAI. Your app session clears after 30 minutes.' : 'Resume facts stay in session memory and clear after 30 minutes.'}</div>
-          <footer className="footer">Made for the moments before <span>“Tell me about yourself.”</span></footer>
+          <footer className="footer">A little practice for <span>“Tell me about yourself.”</span></footer>
         </section>
       </main>
     </div>
