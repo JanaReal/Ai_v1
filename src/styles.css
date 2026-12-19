@@ -18,7 +18,9 @@
   --line: #efefeb;
 }
 
-* { box-sizing: border-box; }
+* { box-sizing: border-box; 
+  font-size: large;
+}
 body { margin: 0; min-width: 320px; min-height: 100vh; }
 button, textarea { font: inherit; }
 button { cursor: pointer; }
